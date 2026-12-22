@@ -47,11 +47,13 @@ class OrderUnitOfWork(SqlAlchemyUnitOfWork):
     orders: SqlAlchemyOrderRepository  # your AbstractRepository[Order] subclass
 
     @tp.override
-    async def __aenter__(self) -> tp.Self:
-        _ = await super().__aenter__()
+    async def _bind(self) -> None:
         self.orders = SqlAlchemyOrderRepository(self.connection)
-        return self
 ```
+
+`_bind` runs once the transaction has begun, and if it raises, the connection
+is closed. Overriding `__aenter__` still works, but wiring that raises there
+leaks the connection.
 
 In `migrations/env.py`, with `metadata = sa.MetaData(schema="orders")`:
 
@@ -74,10 +76,8 @@ outbox = outbox_table(metadata, "orders")
 
 class OrderUnitOfWork(SqlAlchemyUnitOfWork):
     @tp.override
-    async def __aenter__(self) -> tp.Self:
-        _ = await super().__aenter__()
+    async def _bind(self) -> None:
         self.outbox = OutboxRepository(self.connection, outbox)
-        return self
 
 # inside `async with uow:`, before `await uow.commit()`:
 await uow.outbox.add([{"event_id": ..., "event_type": "OrderPlaced",

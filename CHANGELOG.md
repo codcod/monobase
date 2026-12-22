@@ -6,6 +6,17 @@ All notable changes to this project are documented here. Format follows
 
 ## [Unreleased]
 
+### Added
+
+- `monobase.uow`: `SqlAlchemyUnitOfWork._bind`, a hook for constructing
+  repositories. Move wiring there from an overridden `__aenter__`, which still
+  leaks the connection if the wiring raises.
+
+### Fixed
+
+- `monobase.uow`: `SqlAlchemyUnitOfWork` closes its connection when starting or
+  rolling back raises.
+
 ## [0.1.0] - 2026-09-27
 
 ### Added

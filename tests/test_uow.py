@@ -1,3 +1,5 @@
+import asyncio
+
 import pytest
 
 from monobase.uow import AbstractUnitOfWork, SqlAlchemyUnitOfWork
@@ -42,6 +44,34 @@ async def test_exiting_without_commit_rolls_back():
 
     assert not uow.transaction.committed
     assert uow.transaction.rolled_back
+    assert uow.connection.closed
+
+
+@pytest.mark.parametrize("error", [RuntimeError, asyncio.CancelledError])
+@pytest.mark.parametrize("step", ["begin", "_bind"])
+async def test_failing_to_start_closes_the_connection(monkeypatch, step, error):
+    async def fail() -> None:
+        raise error
+
+    uow = SqlAlchemyUnitOfWork(FakeEngine())  # type: ignore[arg-type]
+    target = uow.engine.connection if step == "begin" else uow
+    monkeypatch.setattr(target, step, fail)
+    with pytest.raises(error):
+        async with uow:
+            pass
+
+    assert uow.connection.closed
+
+
+async def test_failing_to_roll_back_closes_the_connection(monkeypatch):
+    async def fail() -> None:
+        raise RuntimeError("boom")
+
+    uow = SqlAlchemyUnitOfWork(FakeEngine())  # type: ignore[arg-type]
+    with pytest.raises(RuntimeError, match="boom"):
+        async with uow:
+            monkeypatch.setattr(uow.transaction, "rollback", fail)
+
     assert uow.connection.closed
 
 

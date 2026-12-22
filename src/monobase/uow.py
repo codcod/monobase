@@ -28,10 +28,10 @@ class AbstractUnitOfWork(abc.ABC):
 class SqlAlchemyUnitOfWork(AbstractUnitOfWork):
     """
     Owns one `AsyncConnection` + transaction for the lifetime of the `async
-    with` block. Service-specific subclasses override `__aenter__` to also
-    construct their repositories bound to `self.connection`, then call
-    `super().__aenter__()` — mirrors the book's per-context
-    `SqlAlchemyUnitOfWork.__enter__` attaching `self.batches = ...`.
+    with` block. Service-specific subclasses override `_bind` to construct
+    their repositories on `self.connection` — the book's per-context
+    `SqlAlchemyUnitOfWork.__enter__` attaching `self.batches = ...`. Wiring
+    that raises in an overridden `__aenter__` instead leaks the connection.
     """
 
     engine: AsyncEngine
@@ -45,14 +45,26 @@ class SqlAlchemyUnitOfWork(AbstractUnitOfWork):
     @tp.override
     async def __aenter__(self) -> tp.Self:
         self.connection = await self.engine.connect()
-        self.transaction = await self.connection.begin()
-        self._committed = False
-        return await super().__aenter__()
+        # Python skips `__aexit__` when `__aenter__` raises, so close here.
+        # BaseException: a cancelled task must return its connection too.
+        try:
+            self.transaction = await self.connection.begin()
+            self._committed = False
+            await self._bind()
+            return await super().__aenter__()
+        except BaseException:
+            await self.connection.close()
+            raise
+
+    async def _bind(self) -> None:
+        """Construct repositories on `self.connection`; a no-op by default."""
 
     @tp.override
     async def __aexit__(self, *exc: object) -> None:
-        await super().__aexit__(*exc)
-        await self.connection.close()
+        try:
+            await super().__aexit__(*exc)
+        finally:
+            await self.connection.close()
 
     @tp.override
     async def commit(self) -> None:

@@ -45,17 +45,12 @@ async def test_write_after_commit_is_lost(engine, items):
     assert await count(engine, items) == 1
 
 
-async def test_failed_subclass_enter_leaks_the_connection(engine, items):
-    """Pins today's behaviour (MB-007): the pool keeps the connection checked out."""
-
+async def test_failed_bind_returns_the_connection(engine):
     class Broken(SqlAlchemyUnitOfWork):
-        async def __aenter__(self):
-            await super().__aenter__()
+        async def _bind(self):
             raise RuntimeError("repository wiring failed")
 
-    uow = Broken(engine)
-    with pytest.raises(RuntimeError):
-        async with uow:
+    with pytest.raises(RuntimeError, match="wiring"):
+        async with Broken(engine):
             pass
-    assert engine.pool.checkedout() == 1
-    await uow.connection.close()  # or the leak warns at garbage collection
+    assert engine.pool.checkedout() == 0
