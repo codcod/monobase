@@ -5,9 +5,10 @@ with `hatchling`:
 
 ```
 pyproject.toml          name "monobase"; extras declared as they land
-justfile                install, test, lint, fmt, build, clean, ci
+justfile                install, test, test-integration, lint, fmt, build, clean, ci
 src/monobase/           regular top-level package, ships py.typed
 tests/                  unit tests, no I/O (fake engine/connection/transaction)
+tests/integration/      tests against Postgres in Docker (testcontainers)
 .github/workflows/ci.yml, release.yml
 ```
 
@@ -28,7 +29,8 @@ This repo's own `uv.lock` is committed; CI syncs with `--locked`.
 
 ```sh
 just              # lists recipes
-just test         # uv run pytest -q
+just test         # unit tests, no Docker
+just test-integration  # Postgres tests, needs Docker
 just lint         # ruff check, ruff format --check, ty check src
 just build        # uv build → dist/*.whl and dist/*.tar.gz
 ```

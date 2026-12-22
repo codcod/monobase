@@ -109,12 +109,6 @@ def test_outbox_table_shape(table):
     assert table.c.published_at.type.timezone
 
 
-async def test_add_empty_executes_nothing(table):
-    conn = FakeConnection()
-    await OutboxRepository(conn, table).add([])  # type: ignore[arg-type]
-    assert conn.executed == []
-
-
 async def test_add_inserts_rows_with_timestamps(table):
     conn = FakeConnection()
     rows = [ROW, {**ROW, "event_id": "e2"}]
@@ -126,31 +120,6 @@ async def test_add_inserts_rows_with_timestamps(table):
         assert {k: p[k] for k in row} == row
         assert p["created_at"].tzinfo is not None
         assert p["published_at"] is None
-
-
-async def test_fetch_unpublished_filters_orders_and_returns_dicts(table):
-    conn = FakeConnection(polls=[[{"id": 1, **ROW}]])
-    rows = await OutboxRepository(conn, table).fetch_unpublished()  # type: ignore[arg-type]
-
-    assert rows == [{"id": 1, **ROW}]
-    assert all(type(r) is dict for r in rows)
-    sql = str(conn.executed[0][0].compile())
-    assert "WHERE orders.outbox.published_at IS NULL" in sql
-    assert "ORDER BY orders.outbox.id" in sql
-
-
-async def test_fetch_unpublished_limit_and_exclude(table):
-    conn = FakeConnection(polls=[[], []])
-    repo = OutboxRepository(conn, table)  # type: ignore[arg-type]
-    await repo.fetch_unpublished(limit=5, exclude=[2, 3])
-    await repo.fetch_unpublished()
-
-    bounded, plain = (str(s.compile()) for s, _ in conn.executed)
-    assert "LIMIT" in bounded
-    assert "NOT IN" in bounded
-    assert conn.select_params()[0] == {"id_1": [2, 3], "param_1": 5}
-    assert "LIMIT" not in plain
-    assert "NOT IN" not in plain
 
 
 async def test_mark_published_updates_only_that_row(table):

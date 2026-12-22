@@ -49,6 +49,8 @@ monobase = { url = "https://github.com/codcod/monobase/archive/refs/tags/vX.Y.Z.
 just ci
 ```
 
+`just ci` runs the Postgres tests, so Docker must be running.
+
 ## Versioning
 
 Semantic versioning. While below `1.0.0`, a minor release may break the API
