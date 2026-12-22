@@ -55,6 +55,11 @@ class OrderUnitOfWork(SqlAlchemyUnitOfWork):
 is closed. Overriding `__aenter__` still works, but wiring that raises there
 leaks the connection.
 
+`commit()` ends the unit of work. It closes the connection, so a later read or
+write in the same block raises `ResourceClosedError`, and what was committed
+stays committed. Read what you need before `commit()`, or open a new unit of
+work.
+
 In `migrations/env.py`, with `metadata = sa.MetaData(schema="orders")`:
 
 ```python

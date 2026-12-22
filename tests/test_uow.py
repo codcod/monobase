@@ -75,6 +75,14 @@ async def test_failing_to_roll_back_closes_the_connection(monkeypatch):
     assert uow.connection.closed
 
 
+async def test_commit_closes_the_connection():
+    uow = SqlAlchemyUnitOfWork(FakeEngine())  # type: ignore[arg-type]
+    async with uow:
+        await uow.commit()
+        assert uow.transaction.committed
+        assert uow.connection.closed
+
+
 async def test_rollback_after_commit_is_not_attempted_again():
     # e.g. an unrelated cleanup path calling rollback() defensively
     uow = SqlAlchemyUnitOfWork(FakeEngine())  # type: ignore[arg-type]

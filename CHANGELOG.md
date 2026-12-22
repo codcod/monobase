@@ -6,6 +6,12 @@ All notable changes to this project are documented here. Format follows
 
 ## [Unreleased]
 
+### Breaking
+
+- `monobase.uow`: `SqlAlchemyUnitOfWork.commit()` closes the connection, so a
+  later statement in the same block raises `ResourceClosedError`. Before, a late
+  write was silently rolled back and a late read worked.
+
 ### Added
 
 - `monobase.uow`: `SqlAlchemyUnitOfWork._bind`, a hook for constructing
