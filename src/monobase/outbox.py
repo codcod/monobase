@@ -53,7 +53,7 @@ class OutboxRow(tp.TypedDict):
 class OutboxRepository:
     """
     Outbox storage bound to one connection. A service's UoW subclass binds
-    it to `self.connection` in `__aenter__` (`self.outbox =
+    it to `self.connection` in `_bind` (`self.outbox =
     OutboxRepository(self.connection, table)`), so `add` lands in the same
     transaction as the state change it describes.
     """
