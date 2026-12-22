@@ -32,6 +32,7 @@ class SqlAlchemyUnitOfWork(AbstractUnitOfWork):
     their repositories on `self.connection` — the book's per-context
     `SqlAlchemyUnitOfWork.__enter__` attaching `self.batches = ...`. Wiring
     that raises in an overridden `__aenter__` instead leaks the connection.
+    `commit()` closes the connection, so any later statement raises.
     """
 
     engine: AsyncEngine
@@ -70,6 +71,9 @@ class SqlAlchemyUnitOfWork(AbstractUnitOfWork):
     async def commit(self) -> None:
         await self.transaction.commit()
         self._committed = True
+        # Left open, the connection would begin a new transaction on the next
+        # statement, and leaving the block would silently roll it back.
+        await self.connection.close()
 
     @tp.override
     async def rollback(self) -> None:

@@ -1,5 +1,6 @@
 import pytest
 import sqlalchemy as sa
+from sqlalchemy.exc import ResourceClosedError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from monobase.uow import SqlAlchemyUnitOfWork
@@ -36,12 +37,14 @@ async def test_exception_rolls_back(engine, items):
     assert await count(engine, items) == 0
 
 
-async def test_write_after_commit_is_lost(engine, items):
-    """Pins today's behaviour (MB-010): the second insert vanishes silently."""
+async def test_statements_after_commit_raise(engine, items):
     async with SqlAlchemyUnitOfWork(engine) as uow:
         await uow.connection.execute(sa.insert(items).values(x=1))
         await uow.commit()
-        await uow.connection.execute(sa.insert(items).values(x=2))
+        for late in (sa.insert(items).values(x=2), sa.select(items)):
+            with pytest.raises(ResourceClosedError):
+                await uow.connection.execute(late)
+    assert engine.pool.checkedout() == 0
     assert await count(engine, items) == 1
 
 
