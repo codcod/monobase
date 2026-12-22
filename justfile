@@ -13,7 +13,12 @@ install:
 
 [group('test')]
 test: install
-    uv run pytest -q
+    uv run pytest -q -m "not integration"
+
+# Postgres tests, in a throwaway container (needs Docker)
+[group('test')]
+test-integration: install
+    uv run pytest -q -m integration
 
 # Auto-fix and reformat
 [group('quality')]
@@ -39,7 +44,8 @@ clean:
     rm -rf dist
     find . -name __pycache__ -type d -exec rm -rf {} +
 
-# Mirror ci.yml: locked sync, lint + format-check + type-check, test, build
+# Mirror ci.yml: locked sync, lint + format-check + type-check, test, build.
+# The tests include the Postgres ones, so this needs Docker.
 [group('ci')]
 ci:
     uv sync --locked
