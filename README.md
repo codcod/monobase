@@ -68,6 +68,10 @@ from monobase.migrations import run_migrations_online
 run_migrations_online(metadata, dsn)
 ```
 
+`alembic revision --autogenerate` and `alembic check` compare `metadata` with
+its own schema only. Declare every table of that schema in `metadata`:
+autogenerate proposes dropping one that is missing.
+
 ## Outbox
 
 Bind an `OutboxRepository` in your unit of work and add rows before

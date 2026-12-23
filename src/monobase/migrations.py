@@ -12,10 +12,20 @@ def _do_run_migrations(connection: sa.Connection, target_metadata: sa.MetaData) 
     # history has to live in its own schema's alembic_version table —
     # otherwise every service fights over the same public.alembic_version
     # row and stamps each other's revisions.
+    #
+    # Autogenerate has to read that schema and no other. Alembic calls the
+    # connection's default schema `None`, so a role whose search_path starts
+    # with the service's schema would hide it from the filter: with no default,
+    # every schema goes by its name.
+    connection.dialect.default_schema_name = None
     context.configure(
         connection=connection,
         target_metadata=target_metadata,
         version_table_schema=target_metadata.schema,
+        include_schemas=True,
+        include_name=lambda name, type_, _: (
+            type_ != "schema" or name == target_metadata.schema
+        ),
     )
     with context.begin_transaction():
         context.run_migrations()
