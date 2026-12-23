@@ -4,7 +4,7 @@ import pytest
 import sqlalchemy as sa
 from alembic import command
 from alembic.config import Config
-from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from monobase import migrations
 
@@ -16,7 +16,9 @@ from alembic import context
 from monobase.migrations import run_migrations_online
 
 attrs = context.config.attributes
-run_migrations_online(sa.MetaData(schema=attrs["schema"]), attrs["dsn"])
+metadata = sa.MetaData(schema=attrs["schema"])
+sa.Table("things", metadata, sa.Column("id", sa.Integer))
+run_migrations_online(metadata, attrs["dsn"])
 """
 
 REVISION = """
@@ -32,7 +34,7 @@ def upgrade():
 """
 
 
-def upgrade(path: pathlib.Path, dsn: str, schema: str) -> None:
+def upgrade(path: pathlib.Path, dsn: str, schema: str) -> Config:
     """Run `alembic upgrade head` for a one-revision service owning `schema`."""
     script = path / schema
     (script / "versions").mkdir(parents=True)
@@ -46,6 +48,7 @@ def upgrade(path: pathlib.Path, dsn: str, schema: str) -> None:
     command.upgrade(config, "head")
     # Again, as on every redeploy: the schema already exists.
     command.upgrade(config, "head")
+    return config
 
 
 @pytest.fixture
@@ -70,11 +73,10 @@ def migrated(tmp_path, dsn, schemas, monkeypatch):
         return engines[-1]
 
     monkeypatch.setattr(migrations, "make_engine", spy)
-    for schema in schemas:
-        upgrade(tmp_path, dsn, schema)
+    configs = {schema: upgrade(tmp_path, dsn, schema) for schema in schemas}
     # Each run disposed its engine, so no connection is left in a pool.
     assert engines and not any(e.pool.checkedin() for e in engines)
-    return schemas
+    return configs
 
 
 async def test_each_schema_keeps_its_own_version_table(engine, migrated):
@@ -95,3 +97,15 @@ async def test_each_schema_keeps_its_own_version_table(engine, migrated):
         (s, t) for s in ("mig_a", "mig_b") for t in ("things", "alembic_version")
     }
     assert versions == {"mig_a": ["mig_a_1"], "mig_b": ["mig_b_1"]}
+
+
+@pytest.mark.parametrize("search_path", ["public", "mig_a"])
+def test_check_sees_only_the_services_own_tables(migrated, monkeypatch, search_path):
+    settings = {"server_settings": {"search_path": search_path}}
+    monkeypatch.setattr(
+        migrations,
+        "make_engine",
+        lambda dsn: create_async_engine(dsn, connect_args=settings),
+    )
+    for config in migrated.values():
+        command.check(config)  # raises if it finds a change

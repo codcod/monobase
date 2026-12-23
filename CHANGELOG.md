@@ -22,6 +22,10 @@ All notable changes to this project are documented here. Format follows
 
 - `monobase.uow`: `SqlAlchemyUnitOfWork` closes its connection when starting or
   rolling back raises.
+- `monobase.migrations`: autogenerate and `alembic check` see the tables already
+  in the service's schema, and no longer propose creating them again or dropping
+  `alembic_version`. A table in the schema that `target_metadata` doesn't declare
+  is now proposed for removal.
 
 ## [0.1.0] - 2026-09-27
 
