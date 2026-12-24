@@ -11,7 +11,7 @@ Depends on SQLAlchemy, asyncpg and Alembic only. Python 3.13+.
 
 | Module | Contents |
 |---|---|
-| `monobase.repository` | `AbstractRepository[T]` (`add`, `get`) |
+| `monobase.repository` | `AbstractRepository[T, K = str]` (`add`, `get`), where `K` is the type of the key |
 | `monobase.uow` | `AbstractUnitOfWork`, `SqlAlchemyUnitOfWork`: leaving `async with uow:` without `commit()` rolls back |
 | `monobase.db` | `make_engine(dsn) -> AsyncEngine` (`pool_pre_ping=True`) |
 | `monobase.migrations` | `run_migrations_online(target_metadata, dsn)`: creates the schema if missing and keeps `alembic_version` in it |
@@ -71,6 +71,47 @@ run_migrations_online(metadata, dsn)
 `alembic revision --autogenerate` and `alembic check` compare `metadata` with
 its own schema only. Declare every table of that schema in `metadata`:
 autogenerate proposes dropping one that is missing.
+
+## Saving a changed aggregate
+
+SQLAlchemy Core doesn't track changes, so a repository that saves changed
+aggregates needs its own method for it. A plain read followed by an `UPDATE`
+loses a change that another transaction commits in between. There are two ways
+to prevent that.
+
+**Lock the row** when you read it, in the same unit of work as the update:
+
+```python
+async def get_for_update(self, id: str) -> Order | None:
+    result = await self.connection.execute(
+        sa.select(orders).where(orders.c.id == id).with_for_update()
+    )
+    ...
+```
+
+The second transaction waits, then reads the first one's result. Every unit of
+work that changes the row has to read it this way: a plain `get` doesn't wait,
+and its `UPDATE` overwrites the other change. To lock several rows, use one
+statement with `.order_by(orders.c.id)`, so that two transactions take the
+locks in the same order and don't deadlock on them.
+
+**Check a version column** when you write:
+
+```python
+async def update(self, order: Order) -> None:
+    result = await self.connection.execute(
+        sa.update(orders)
+        .where(orders.c.id == order.id, orders.c.version == order.version)
+        .values(status=order.status, version=order.version + 1)
+    )
+    if result.rowcount != 1:
+        raise OrderChanged(order.id)  # your own exception
+```
+
+The second transaction fails and has to run again in a new unit of work. Every
+writer has to check and increment the version. Save an aggregate once per unit
+of work: the example doesn't update `order.version`, so a second save of the
+same object raises.
 
 ## Outbox
 
