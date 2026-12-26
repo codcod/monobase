@@ -16,8 +16,9 @@ git log "$(git describe --tags --abbrev=0)..HEAD" --oneline
 **2. Stamp the changelog and bump the version.** In
 [`CHANGELOG.md`](CHANGELOG.md), move the `[Unreleased]` entries under a new
 `## [X.Y.Z] - YYYY-MM-DD` heading, and bump `version = "..."` in
-[`pyproject.toml`](pyproject.toml). Commit both together on the release's
-branch and merge it to `main`.
+[`pyproject.toml`](pyproject.toml). Then run `uv lock`: `uv.lock` records the
+version, and CI's locked sync fails without it. Commit all three together on
+the release's branch and merge it to `main`.
 
 **3. Tag `main` after the merge**, never a feature branch:
 

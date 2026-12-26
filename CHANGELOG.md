@@ -6,6 +6,8 @@ All notable changes to this project are documented here. Format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-26
+
 ### Breaking
 
 - `monobase.uow`: `SqlAlchemyUnitOfWork.commit()` closes the connection, so a
