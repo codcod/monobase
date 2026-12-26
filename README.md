@@ -12,7 +12,7 @@ Depends on SQLAlchemy, asyncpg and Alembic only. Python 3.13+.
 | Module | Contents |
 |---|---|
 | `monobase.repository` | `AbstractRepository[T, K = str]` (`add`, `get`), where `K` is the type of the key |
-| `monobase.uow` | `AbstractUnitOfWork`, `SqlAlchemyUnitOfWork`: leaving `async with uow:` without `commit()` rolls back |
+| `monobase.uow` | `AbstractUnitOfWork`, `SqlAlchemyUnitOfWork`: leaving `async with uow:` without `commit()` rolls back; `retry_serialization(fn, attempts=3)` reruns a use case after a serialization failure or a deadlock |
 | `monobase.db` | `make_engine(dsn) -> AsyncEngine` (`pool_pre_ping=True`) |
 | `monobase.migrations` | `run_migrations_online(target_metadata, dsn)`: creates the schema if missing and keeps `alembic_version` in it |
 | `monobase.outbox` | `outbox_table(metadata, schema)`, `OutboxRepository`, `run_relay(engine, table, deliver)`: transactional outbox, at-least-once delivery |
@@ -146,6 +146,51 @@ The second transaction fails and has to run again in a new unit of work. Every
 writer has to check and increment the version. Save an aggregate once per unit
 of work: the example doesn't update `order.version`, so a second save of the
 same object raises.
+
+## Isolation level and retries
+
+A unit of work runs at the engine's default isolation level, `READ COMMITTED`
+on Postgres. For a stricter one, pass it an engine with that option:
+
+```python
+serializable = engine.execution_options(isolation_level="SERIALIZABLE")
+```
+
+Both engines share one connection pool. Don't use `AUTOCOMMIT`: each statement
+then commits by itself, and nothing rolls back.
+
+At `REPEATABLE READ` or `SERIALIZABLE`, Postgres aborts a transaction that
+conflicts with another one, and the use case has to run again.
+`retry_serialization` does that, and also covers deadlocks, which can happen at
+any level:
+
+```python
+from monobase.uow import retry_serialization
+
+
+async def place_order() -> None:
+    async with OrderUnitOfWork(serializable) as uow:
+        ...
+        await uow.commit()
+
+
+await retry_serialization(place_order)
+```
+
+It runs the function up to `attempts=3` times, with a short random wait in
+between, and raises the last error. The function has to open its own unit of
+work, and let SQLAlchemy's `DBAPIError` through: an error inside another
+exception, your own or an `asyncio.TaskGroup`'s `ExceptionGroup`, isn't retried.
+Neither is `OrderChanged` from the version check above. Anything the function
+does outside the database is repeated on each run, so send messages through the
+outbox. `SERIALIZABLE` only protects against other transactions that also run at
+`SERIALIZABLE`.
+
+The patterns in "Saving a changed aggregate" are described for
+`READ COMMITTED`. At a stricter level the second transaction gets the
+serialization failure instead: the locked read raises rather than returning
+the first one's result, and the versioned `UPDATE` raises `DBAPIError` rather
+than matching no row.
 
 ## Outbox
 
