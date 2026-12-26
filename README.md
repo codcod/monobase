@@ -16,7 +16,7 @@ Depends on SQLAlchemy, asyncpg and Alembic only. Python 3.13+.
 | `monobase.db` | `make_engine(dsn) -> AsyncEngine` (`pool_pre_ping=True`) |
 | `monobase.migrations` | `run_migrations_online(target_metadata, dsn)`: creates the schema if missing and keeps `alembic_version` in it |
 | `monobase.outbox` | `outbox_table(metadata, schema)`, `OutboxRepository`, `run_relay(engine, table, deliver)`: transactional outbox, at-least-once delivery |
-| `monobase.config` | `read_config(path) -> dict[str, Any]`, `setup_logging(level)` (UTC, `WARNING` fallback) |
+| `monobase.config` | `load_config(path, table, cls, env_prefix=None)`, which reads a TOML table into a dataclass or raises `ConfigError`; `read_config(path) -> dict[str, Any]`, `setup_logging(level)` (UTC, `WARNING` fallback) |
 
 ## Depending on it
 
@@ -71,6 +71,40 @@ run_migrations_online(metadata, dsn)
 `alembic revision --autogenerate` and `alembic check` compare `metadata` with
 its own schema only. Declare every table of that schema in `metadata`:
 autogenerate proposes dropping one that is missing.
+
+## Config
+
+Declare a service's config as a dataclass and load it at startup:
+
+```python
+import dataclasses
+
+from monobase.config import load_config
+
+
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class Config:
+    db: str
+    workers: int = 1
+    log_level: str | None = None
+
+
+config = load_config("config.toml", "inbox", Config, env_prefix="INBOX")
+```
+
+This reads the `[inbox]` table. A field can be `str`, `int`, `float`, `bool`,
+another dataclass, `list[X]`, `dict[str, X]` or `X | None`. An unknown key, a
+missing key without a default, or a wrong type raises `ConfigError`, which lists
+every problem and never quotes a value, so it is safe to log.
+
+With `env_prefix="INBOX"`, the environment variable `INBOX_DB` overrides `db`.
+Only the table's own `str`, `int`, `float` and `bool` keys can be overridden, and
+a `bool` must be `true` or `false`. A variable that names a table or an array
+raises `ConfigError`, and a prefixed variable that matches no field is ignored.
+
+On Kubernetes, a Service named `inbox` sets `INBOX_PORT=tcp://...` in the pods of
+its namespace, which collides with a top-level `port` field. Choose another
+prefix, or set `enableServiceLinks: false` in the pod spec.
 
 ## Saving a changed aggregate
 
