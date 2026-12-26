@@ -22,6 +22,8 @@ All notable changes to this project are documented here. Format follows
 - `monobase.config`: `load_config` reads one table of a TOML file into a
   dataclass, takes overrides from environment variables, and raises `ConfigError`
   listing every unknown key, missing key and wrong type.
+- `monobase.uow`: `retry_serialization` reruns a use case that Postgres aborted
+  with a serialization failure or a deadlock.
 
 ### Fixed
 

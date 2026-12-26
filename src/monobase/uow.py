@@ -1,6 +1,10 @@
 import abc
+import asyncio
+import collections.abc as cabc
+import random
 import typing as tp
 
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncTransaction
 
 
@@ -82,3 +86,26 @@ class SqlAlchemyUnitOfWork(AbstractUnitOfWork):
         # that just forgot).
         if not self._committed:
             await self.transaction.rollback()
+
+
+async def retry_serialization[R](
+    fn: cabc.Callable[[], cabc.Awaitable[R]], attempts: int = 3
+) -> R:
+    """
+    Await `fn()`, and run it again when Postgres aborts its transaction with a
+    serialization failure or a deadlock, up to `attempts` runs in total. `fn`
+    must open a new unit of work each time: the aborted transaction is gone.
+    Any other error, and the last run's, propagates.
+    """
+    attempt = 1
+    while True:
+        try:
+            return await fn()
+        except DBAPIError as exc:
+            # serialization_failure, deadlock_detected
+            retryable = getattr(exc.orig, "sqlstate", None) in {"40001", "40P01"}
+            if not retryable or attempt >= attempts:
+                raise
+        # Random, so that transactions that collided don't collide again.
+        await asyncio.sleep(random.uniform(0, min(1.0, 0.05 * 2**attempt)))
+        attempt += 1
