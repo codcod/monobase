@@ -23,6 +23,11 @@ All notable changes to this project are documented here. Format follows
   dataclass, takes overrides from environment variables, and raises `ConfigError`
   listing every unknown key, missing key and wrong type.
 
+### Changed
+
+- `monobase.config`: `setup_logging` writes timestamps as `2026-12-24T09:30:00Z`
+  instead of `12/24/2026 09:30:00 UTC`. Update anything that parses them.
+
 ### Fixed
 
 - `monobase.uow`: `SqlAlchemyUnitOfWork` closes its connection when starting or
@@ -31,6 +36,8 @@ All notable changes to this project are documented here. Format follows
   in the service's schema, and no longer propose creating them again or dropping
   `alembic_version`. A table in the schema that `target_metadata` doesn't declare
   is now proposed for removal.
+- `monobase.config`: `setup_logging` no longer switches every other formatter in
+  the process to UTC.
 
 ## [0.1.0] - 2026-09-27
 

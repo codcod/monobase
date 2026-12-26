@@ -133,15 +133,21 @@ def setup_logging(level: str | None = "WARNING") -> None:
     Setup logging for an application. An unknown or missing level name
     falls back to WARNING.
     """
+    # UTC, not local time — containers shouldn't need a timezone package
+    # just to log, and logs from every service line up on one clock.
+    formatter = logging.Formatter(
+        "%(asctime)s [%(module)s] %(message)s", datefmt="%Y-%m-%dT%H:%M:%SZ"
+    )
+    # Set on this formatter only: on the class it would change every formatter
+    # in the process.
+    formatter.converter = time.gmtime
+    handler = logging.StreamHandler()
+    handler.setFormatter(formatter)
     logging.basicConfig(
         level=logging.getLevelNamesMapping().get(level or "WARNING", logging.WARNING),
-        format="%(asctime)s [%(module)s] %(message)s",
-        datefmt="%m/%d/%Y %H:%M:%S %Z",
+        handlers=[handler],
         # Without force=True this is a no-op whenever the root logger
         # already has handlers (e.g. under pytest, or any host process
         # that configured logging first).
         force=True,
     )
-    # UTC, not local time — containers shouldn't need a timezone package
-    # just to log, and logs from every service line up on one clock.
-    logging.Formatter.converter = time.gmtime

@@ -16,7 +16,7 @@ Depends on SQLAlchemy, asyncpg and Alembic only. Python 3.13+.
 | `monobase.db` | `make_engine(dsn) -> AsyncEngine` (`pool_pre_ping=True`) |
 | `monobase.migrations` | `run_migrations_online(target_metadata, dsn)`: creates the schema if missing and keeps `alembic_version` in it |
 | `monobase.outbox` | `outbox_table(metadata, schema)`, `OutboxRepository`, `run_relay(engine, table, deliver)`: transactional outbox, at-least-once delivery |
-| `monobase.config` | `load_config(path, table, cls, env_prefix=None)`, which reads a TOML table into a dataclass or raises `ConfigError`; `read_config(path) -> dict[str, Any]`, `setup_logging(level)` (UTC, `WARNING` fallback) |
+| `monobase.config` | `load_config(path, table, cls, env_prefix=None)`, which reads a TOML table into a dataclass or raises `ConfigError`; `read_config(path) -> dict[str, Any]`, `setup_logging(level)` (ISO 8601 UTC timestamps, `WARNING` fallback) |
 
 ## Depending on it
 

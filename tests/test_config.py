@@ -1,5 +1,6 @@
 import dataclasses
 import logging
+import time
 
 import pytest
 
@@ -154,3 +155,20 @@ def test_load_config_reports_bad_environment_values(config_file, monkeypatch):
 def test_load_config_without_the_table_raises(config_file, text):
     with pytest.raises(ConfigError, match=r"no \[inbox\] table"):
         load_config(config_file(text), "inbox", Config)
+
+
+def test_setup_logging_writes_iso_8601_in_utc():
+    setup_logging("INFO")
+
+    [handler] = logging.getLogger().handlers
+    record = logging.LogRecord("n", logging.INFO, "relay.py", 1, "hi", None, None)
+    record.created = 0.0
+    assert handler.format(record) == "1970-01-01T00:00:00Z [relay] hi"
+    assert handler.formatter is not None
+    assert handler.formatter.converter is time.gmtime
+
+
+def test_setup_logging_leaves_other_formatters_alone():
+    setup_logging("INFO")
+
+    assert logging.Formatter().converter is time.localtime
