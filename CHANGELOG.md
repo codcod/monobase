@@ -19,6 +19,9 @@ All notable changes to this project are documented here. Format follows
   leaks the connection if the wiring raises.
 - `monobase.repository`: `AbstractRepository[T, K = str]` takes the type of the
   key as an optional second parameter.
+- `monobase.config`: `load_config` reads one table of a TOML file into a
+  dataclass, takes overrides from environment variables, and raises `ConfigError`
+  listing every unknown key, missing key and wrong type.
 
 ### Fixed
 
