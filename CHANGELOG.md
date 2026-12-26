@@ -17,6 +17,8 @@ All notable changes to this project are documented here. Format follows
 - `monobase.uow`: `SqlAlchemyUnitOfWork._bind`, a hook for constructing
   repositories. Move wiring there from an overridden `__aenter__`, which still
   leaks the connection if the wiring raises.
+- `monobase.repository`: `AbstractRepository[T, K = str]` takes the type of the
+  key as an optional second parameter.
 
 ### Fixed
 
