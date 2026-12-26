@@ -31,7 +31,7 @@ This repo's own `uv.lock` is committed; CI syncs with `--locked`.
 just              # lists recipes
 just test         # unit tests, no Docker
 just test-integration  # Postgres tests, needs Docker
-just lint         # ruff check, ruff format --check, ty check src
+just lint         # ruff check, ruff format --check, ty check src tests
 just build        # uv build → dist/*.whl and dist/*.tar.gz
 ```
 
@@ -40,8 +40,9 @@ just build        # uv build → dist/*.whl and dist/*.tar.gz
 - **`uv`** for dependencies, the lockfile and `uv build`.
 - **`ruff`** for linting and formatting (line length 88, `py313`, double
   quotes — see `[tool.ruff]` in [`pyproject.toml`](pyproject.toml)).
-- **`ty`** for type-checking, scoped to `src/` — test doubles under `tests/`
-  use loose fakes that aren't meant to type-check against the real classes.
+- **`ty`** for type-checking `src/` and `tests/`. It is pinned to an exact
+  version, so an upgrade is its own commit. The fakes in `tests/` subclass the
+  SQLAlchemy classes they stand in for, so `ty` reports one that drifts.
 - **GitHub Actions** ([`ci.yml`](.github/workflows/ci.yml)) runs lint, tests
   and the build on Python 3.13 and 3.14; `just ci` runs the same steps on the
   local interpreter. [`release.yml`](.github/workflows/release.yml) drafts a

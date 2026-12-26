@@ -29,4 +29,4 @@ async def test_get_missing_id_returns_none():
 
 def test_abstract_repository_cannot_be_instantiated():
     with pytest.raises(TypeError):
-        AbstractRepository()
+        AbstractRepository()  # ty: ignore[abstract-class-instantiation]

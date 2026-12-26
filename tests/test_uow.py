@@ -1,7 +1,9 @@
 import asyncio
+import typing as tp
 
 import pytest
 from sqlalchemy.exc import DBAPIError
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncTransaction
 
 from monobase.uow import (
     AbstractUnitOfWork,
@@ -10,45 +12,64 @@ from monobase.uow import (
 )
 
 
-class FakeTransaction:
+class FakeTransaction(AsyncTransaction):
     def __init__(self) -> None:
         self.committed = False
         self.rolled_back = False
 
+    @tp.override
+    async def start(self, is_ctxmanager: bool = False) -> AsyncTransaction:
+        return self
+
+    @tp.override
     async def commit(self) -> None:
         self.committed = True
 
+    @tp.override
     async def rollback(self) -> None:
         self.rolled_back = True
 
 
-class FakeConnection:
+class FakeConnection(AsyncConnection):
     def __init__(self) -> None:
-        self.closed = False
+        self._closed = False
         self.transaction = FakeTransaction()
 
-    async def begin(self) -> FakeTransaction:
+    @tp.override
+    async def start(self, is_ctxmanager: bool = False) -> AsyncConnection:
+        return self
+
+    @tp.override
+    def begin(self) -> AsyncTransaction:
         return self.transaction
 
+    @tp.override
     async def close(self) -> None:
-        self.closed = True
+        self._closed = True
+
+    @property
+    @tp.override
+    def closed(self) -> bool:
+        return self._closed
 
 
-class FakeEngine:
+class FakeEngine(AsyncEngine):
     def __init__(self) -> None:
         self.connection = FakeConnection()
 
-    async def connect(self) -> FakeConnection:
+    @tp.override
+    def connect(self) -> AsyncConnection:
         return self.connection
 
 
 async def test_exiting_without_commit_rolls_back():
-    uow = SqlAlchemyUnitOfWork(FakeEngine())  # type: ignore[arg-type]
+    engine = FakeEngine()
+    uow = SqlAlchemyUnitOfWork(engine)
     async with uow:
         pass
 
-    assert not uow.transaction.committed
-    assert uow.transaction.rolled_back
+    assert not engine.connection.transaction.committed
+    assert engine.connection.transaction.rolled_back
     assert uow.connection.closed
 
 
@@ -58,8 +79,9 @@ async def test_failing_to_start_closes_the_connection(monkeypatch, step, error):
     async def fail() -> None:
         raise error
 
-    uow = SqlAlchemyUnitOfWork(FakeEngine())  # type: ignore[arg-type]
-    target = uow.engine.connection if step == "begin" else uow
+    engine = FakeEngine()
+    uow = SqlAlchemyUnitOfWork(engine)
+    target = engine.connection if step == "begin" else uow
     monkeypatch.setattr(target, step, fail)
     with pytest.raises(error):
         async with uow:
@@ -72,7 +94,7 @@ async def test_failing_to_roll_back_closes_the_connection(monkeypatch):
     async def fail() -> None:
         raise RuntimeError("boom")
 
-    uow = SqlAlchemyUnitOfWork(FakeEngine())  # type: ignore[arg-type]
+    uow = SqlAlchemyUnitOfWork(FakeEngine())
     with pytest.raises(RuntimeError, match="boom"):
         async with uow:
             monkeypatch.setattr(uow.transaction, "rollback", fail)
@@ -81,26 +103,28 @@ async def test_failing_to_roll_back_closes_the_connection(monkeypatch):
 
 
 async def test_commit_closes_the_connection():
-    uow = SqlAlchemyUnitOfWork(FakeEngine())  # type: ignore[arg-type]
+    engine = FakeEngine()
+    uow = SqlAlchemyUnitOfWork(engine)
     async with uow:
         await uow.commit()
-        assert uow.transaction.committed
+        assert engine.connection.transaction.committed
         assert uow.connection.closed
 
 
 async def test_rollback_after_commit_is_not_attempted_again():
     # e.g. an unrelated cleanup path calling rollback() defensively
-    uow = SqlAlchemyUnitOfWork(FakeEngine())  # type: ignore[arg-type]
+    engine = FakeEngine()
+    uow = SqlAlchemyUnitOfWork(engine)
     async with uow:
         await uow.commit()
         await uow.rollback()
 
-    assert not uow.transaction.rolled_back
+    assert not engine.connection.transaction.rolled_back
 
 
 def test_abstract_unit_of_work_cannot_be_instantiated():
     with pytest.raises(TypeError):
-        AbstractUnitOfWork()  # type: ignore[abstract]
+        AbstractUnitOfWork()  # ty: ignore[abstract-class-instantiation]
 
 
 class DriverError(Exception):
