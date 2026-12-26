@@ -26,13 +26,12 @@ fmt: install
     uv run ruff check --fix src tests
     uv run ruff format src tests
 
-# Lint + format-check + type-check (ty only checks src — tests use loose
-# fakes/doubles that aren't meant to type-check as the real thing)
+# Lint + format-check + type-check, tests included
 [group('quality')]
 lint: install
     uv run ruff check src tests
     uv run ruff format --check src tests
-    uv run ty check src
+    uv run ty check src tests
 
 # Build the sdist and wheel into dist/
 [group('build')]
@@ -51,6 +50,6 @@ ci:
     uv sync --locked
     uv run ruff check src tests
     uv run ruff format --check src tests
-    uv run ty check src
+    uv run ty check src tests
     uv run pytest -q
     uv build

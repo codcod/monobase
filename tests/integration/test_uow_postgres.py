@@ -12,7 +12,8 @@ pytestmark = pytest.mark.integration
 
 async def count(engine: AsyncEngine, table: sa.Table) -> int:
     async with engine.connect() as conn:
-        return await conn.scalar(sa.select(sa.func.count()).select_from(table))
+        result = await conn.execute(sa.select(sa.func.count()).select_from(table))
+        return result.scalar_one()
 
 
 async def test_commit_persists(engine, items):

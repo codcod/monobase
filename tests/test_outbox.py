@@ -1,15 +1,26 @@
 import asyncio
+import collections.abc as cabc
 import contextlib
 import logging
+import typing as tp
 
 import pytest
-from sqlalchemy import DateTime, Integer, MetaData, String, Text
+from sqlalchemy import (
+    CursorResult,
+    DateTime,
+    Integer,
+    MappingResult,
+    MetaData,
+    String,
+    Text,
+)
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from sqlalchemy.sql import Insert, Select, Update
 
 from monobase import outbox
-from monobase.outbox import OutboxRepository, outbox_table, run_relay
+from monobase.outbox import OutboxRepository, OutboxRow, outbox_table, run_relay
 
-ROW = {
+ROW: OutboxRow = {
     "event_id": "e1",
     "event_type": "OrderPlaced",
     "destination": "risk",
@@ -17,15 +28,16 @@ ROW = {
 }
 
 
-class FakeResult:
+class FakeResult(CursorResult):
     def __init__(self, rows: list[dict]) -> None:
         self.rows = rows
 
-    def mappings(self) -> list[dict]:
-        return self.rows
+    @tp.override
+    def mappings(self) -> MappingResult:
+        return tp.cast(MappingResult, self.rows)
 
 
-class FakeConnection:
+class FakeConnection(AsyncConnection):
     """
     Records every `execute`. Each select pops the next entry of `polls`: a
     list of rows to return, or an exception to raise.
@@ -35,9 +47,19 @@ class FakeConnection:
         self.executed: list[tuple] = []
         self.polls = polls or []
 
-    async def execute(self, stmt, *params):
-        self.executed.append((stmt, params))
-        if isinstance(stmt, Select):
+    @tp.override
+    async def start(self, is_ctxmanager: bool = False) -> AsyncConnection:
+        return self
+
+    @tp.override
+    async def close(self) -> None: ...
+
+    @tp.override
+    async def execute(
+        self, statement, parameters=None, *, execution_options=None
+    ) -> CursorResult:
+        self.executed.append((statement, parameters))
+        if isinstance(statement, Select):
             polled = self.polls.pop(0)
             if isinstance(polled, Exception):
                 raise polled
@@ -53,15 +75,18 @@ class FakeConnection:
         return [s.compile().params["id_1"] for s in updates]
 
 
-class FakeEngine:
+class FakeEngine(AsyncEngine):
     def __init__(self, connection: FakeConnection) -> None:
         self.connection = connection
 
-    @contextlib.asynccontextmanager
-    async def connect(self):
-        yield self.connection
+    @tp.override
+    def connect(self) -> AsyncConnection:
+        return self.connection
 
-    begin = connect
+    @tp.override
+    @contextlib.asynccontextmanager
+    async def begin(self) -> cabc.AsyncGenerator[AsyncConnection]:
+        yield self.connection
 
 
 @pytest.fixture
@@ -111,10 +136,11 @@ def test_outbox_table_shape(table):
 
 async def test_add_inserts_rows_with_timestamps(table):
     conn = FakeConnection()
-    rows = [ROW, {**ROW, "event_id": "e2"}]
-    await OutboxRepository(conn, table).add(rows)  # type: ignore[arg-type]
+    second: OutboxRow = {**ROW, "event_id": "e2"}
+    rows = [ROW, second]
+    await OutboxRepository(conn, table).add(rows)
 
-    [(stmt, (params,))] = conn.executed
+    [(stmt, params)] = conn.executed
     assert isinstance(stmt, Insert)
     for row, p in zip(rows, params, strict=True):
         assert {k: p[k] for k in row} == row
@@ -124,7 +150,7 @@ async def test_add_inserts_rows_with_timestamps(table):
 
 async def test_mark_published_updates_only_that_row(table):
     conn = FakeConnection()
-    await OutboxRepository(conn, table).mark_published(7)  # type: ignore[arg-type]
+    await OutboxRepository(conn, table).mark_published(7)
 
     [(stmt, _)] = conn.executed
     compiled = stmt.compile()
@@ -144,7 +170,7 @@ async def test_relay_failed_delivery_does_not_block_the_rest(table, stop_after_p
 
     stop_after_polls(1)
     with pytest.raises(asyncio.CancelledError):
-        await run_relay(FakeEngine(conn), table, deliver)  # type: ignore[arg-type]
+        await run_relay(FakeEngine(conn), table, deliver)
 
     assert delivered == [1, 2, 3]
     assert conn.updated_ids() == [1, 3]
@@ -159,7 +185,7 @@ async def test_relay_survives_a_failed_poll(table, stop_after_polls, caplog):
 
     stop_after_polls(2)
     with caplog.at_level(logging.ERROR), pytest.raises(asyncio.CancelledError):
-        await run_relay(FakeEngine(conn), table, deliver)  # type: ignore[arg-type]
+        await run_relay(FakeEngine(conn), table, deliver)
 
     assert "Outbox relay poll failed" in caplog.text
     assert delivered == [5]
@@ -187,7 +213,7 @@ async def test_relay_backs_off_a_failing_row(table, monkeypatch, caplog):
         raise RuntimeError("down")
 
     with caplog.at_level(logging.WARNING), pytest.raises(asyncio.CancelledError):
-        await run_relay(FakeEngine(conn), table, deliver)  # type: ignore[arg-type]
+        await run_relay(FakeEngine(conn), table, deliver)
 
     first, backing_off, retried = conn.select_params()
     assert "id_1" not in first
@@ -208,7 +234,7 @@ async def test_relay_times_out_a_hung_deliver(table, stop_after_polls, caplog):
         await asyncio.Event().wait()  # sleep is patched, so hang on an event
 
     stop_after_polls(1)
-    relay = run_relay(FakeEngine(conn), table, deliver, deliver_timeout=0.01)  # type: ignore[arg-type]
+    relay = run_relay(FakeEngine(conn), table, deliver, deliver_timeout=0.01)
     with caplog.at_level(logging.ERROR), pytest.raises(asyncio.CancelledError):
         await asyncio.wait_for(relay, 2)
 
@@ -218,10 +244,13 @@ async def test_relay_times_out_a_hung_deliver(table, stop_after_polls, caplog):
 
 async def test_relay_logs_a_failed_mark_separately(table, stop_after_polls, caplog):
     class FailingMark(FakeConnection):
-        async def execute(self, stmt, *params):
-            if isinstance(stmt, Update):
+        @tp.override
+        async def execute(
+            self, statement, parameters=None, *, execution_options=None
+        ) -> CursorResult:
+            if isinstance(statement, Update):
                 raise RuntimeError("db down")
-            return await super().execute(stmt, *params)
+            return await super().execute(statement, parameters)
 
     conn = FailingMark(polls=[[{"id": 1, **ROW}]])
 
@@ -230,7 +259,7 @@ async def test_relay_logs_a_failed_mark_separately(table, stop_after_polls, capl
 
     stop_after_polls(1)
     with caplog.at_level(logging.ERROR), pytest.raises(asyncio.CancelledError):
-        await run_relay(FakeEngine(conn), table, deliver)  # type: ignore[arg-type]
+        await run_relay(FakeEngine(conn), table, deliver)
 
     assert "Outbox mark_published failed for row 1" in caplog.text
     assert "delivery failed" not in caplog.text
@@ -244,7 +273,7 @@ async def test_relay_passes_batch_size_as_limit(table, stop_after_polls):
 
     stop_after_polls(1)
     with pytest.raises(asyncio.CancelledError):
-        await run_relay(FakeEngine(conn), table, deliver, batch_size=10)  # type: ignore[arg-type]
+        await run_relay(FakeEngine(conn), table, deliver, batch_size=10)
 
     assert conn.select_params() == [{"param_1": 10}]
 
@@ -273,7 +302,7 @@ async def test_relay_backoff_doubles_and_caps(table, monkeypatch):
         raise RuntimeError("down")
 
     with pytest.raises(asyncio.CancelledError):
-        await run_relay(FakeEngine(conn), table, deliver)  # type: ignore[arg-type]
+        await run_relay(FakeEngine(conn), table, deliver)
 
     first, *rest = conn.select_params()
     assert "id_1" not in first
@@ -301,7 +330,7 @@ async def test_relay_survives_a_row_that_never_succeeds(table, monkeypatch, capl
             raise RuntimeError("unknown destination")
 
     with caplog.at_level(logging.ERROR), pytest.raises(asyncio.CancelledError):
-        await run_relay(FakeEngine(conn), table, deliver)  # type: ignore[arg-type]
+        await run_relay(FakeEngine(conn), table, deliver)
 
     assert "Outbox relay poll failed" not in caplog.text
     assert conn.updated_ids() == [2] * polls

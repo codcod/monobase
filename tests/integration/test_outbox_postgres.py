@@ -4,12 +4,12 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy.exc import DBAPIError
 
-from monobase.outbox import OutboxRepository, outbox_table, run_relay
+from monobase.outbox import OutboxRepository, OutboxRow, outbox_table, run_relay
 
 pytestmark = pytest.mark.integration
 
 
-def row(event_id: str) -> dict:
+def row(event_id: str) -> OutboxRow:
     return {
         "event_id": event_id,
         "event_type": "OrderPlaced",
