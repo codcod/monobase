@@ -6,6 +6,8 @@ All notable changes to this project are documented here. Format follows
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-31
+
 ### Added
 
 - `monobase.db`: `make_engine` supports a SQLite file, with the new

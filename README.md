@@ -29,7 +29,7 @@ wherever `uv sync` runs (e.g. the `ghcr.io/astral-sh/uv` builder images):
 dependencies = ["monobase"]
 
 [tool.uv.sources]
-monobase = { url = "https://github.com/codcod/monobase/archive/refs/tags/v0.2.0.tar.gz" }
+monobase = { url = "https://github.com/codcod/monobase/archive/refs/tags/v0.3.0.tar.gz" }
 ```
 
 To upgrade, change the tag in the URL and run `uv lock`. For an unreleased
