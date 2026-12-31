@@ -54,7 +54,12 @@ def run_migrations_online(target_metadata: sa.MetaData, dsn: str) -> None:
     SQLAlchemy engine. Every service's `migrations/env.py` calls this the
     same way, passing its own `target_metadata` (one schema) and its own
     DSN. `context` is alembic's own global, the same singleton every
-    `env.py` already imports.
+    `env.py` already imports. Postgres only: SQLite has no schemas.
     """
+    if sa.make_url(dsn).get_backend_name() == "sqlite":
+        raise ValueError(
+            "run_migrations_online is for Postgres only; "
+            "on SQLite, create the tables with metadata.create_all"
+        )
     engine = make_engine(dsn)
     asyncio.run(_run_async_migrations(engine, target_metadata))

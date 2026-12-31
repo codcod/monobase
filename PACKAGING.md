@@ -7,7 +7,8 @@ with `hatchling`:
 pyproject.toml          name "monobase"; extras declared as they land
 justfile                install, test, test-integration, lint, fmt, build, clean, ci
 src/monobase/           regular top-level package, ships py.typed
-tests/                  unit tests, no I/O (fake engine/connection/transaction)
+tests/                  unit tests, no I/O (fake engine/connection/transaction),
+                        except test_sqlite.py, which uses a temporary file
 tests/integration/      tests against Postgres in Docker (testcontainers)
 .github/workflows/ci.yml, release.yml
 ```
@@ -19,9 +20,9 @@ collide with a consumer's own namespace.
 
 `sqlalchemy[asyncio]`, `asyncpg` and `alembic`, lower bounds only. Each
 consumer's `uv.lock` does the pinning. `requires-python = ">=3.13"` with no
-upper bound. Optional extras (`[aiohttp]`, `[outbox]`, `[metrics]`) will be
-declared as they land, so a consumer that doesn't install one never pulls its
-dependencies.
+upper bound. `[sqlite]` adds `aiosqlite`. More optional extras (`[aiohttp]`,
+`[metrics]`) will be declared as they land, so a consumer that doesn't install
+one never pulls its dependencies.
 
 This repo's own `uv.lock` is committed; CI syncs with `--locked`.
 

@@ -5,7 +5,8 @@ Shared infrastructure library featuring the Repository and Unit of Work bases
 an async engine factory, an Alembic online-migration runner, and a TOML config
 reader with logging setup.
 
-Depends on SQLAlchemy, asyncpg and Alembic only. Python 3.13+.
+Depends on SQLAlchemy, asyncpg and Alembic only. Python 3.13+. Runs on Postgres;
+everything but the migration runner also runs on [SQLite](#sqlite).
 
 ## What's in it
 
@@ -13,8 +14,8 @@ Depends on SQLAlchemy, asyncpg and Alembic only. Python 3.13+.
 |---|---|
 | `monobase.repository` | `AbstractRepository[T, K = str]` (`add`, `get`), where `K` is the type of the key |
 | `monobase.uow` | `AbstractUnitOfWork`, `SqlAlchemyUnitOfWork`: leaving `async with uow:` without `commit()` rolls back; `retry_serialization(fn, attempts=3)` reruns a use case after a serialization failure or a deadlock |
-| `monobase.db` | `make_engine(dsn) -> AsyncEngine` (`pool_pre_ping=True`) |
-| `monobase.migrations` | `run_migrations_online(target_metadata, dsn)`: creates the schema if missing and keeps `alembic_version` in it |
+| `monobase.db` | `make_engine(dsn, **options) -> AsyncEngine` (`pool_pre_ping=True`); `options` go to `create_async_engine` |
+| `monobase.migrations` | `run_migrations_online(target_metadata, dsn)`: creates the schema if missing and keeps `alembic_version` in it (Postgres only) |
 | `monobase.outbox` | `outbox_table(metadata, schema)`, `OutboxRepository`, `run_relay(engine, table, deliver)`: transactional outbox, at-least-once delivery |
 | `monobase.config` | `load_config(path, table, cls, env_prefix=None)`, which reads a TOML table into a dataclass or raises `ConfigError`; `read_config(path) -> dict[str, Any]`, `setup_logging(level)` (ISO 8601 UTC timestamps, `WARNING` fallback) |
 
@@ -223,6 +224,46 @@ unknown destination) and it is retried with backoff (capped at 60 s). Each
 poll reads at most `batch_size=100` rows, and a `deliver` that runs past
 `deliver_timeout=30.0` seconds counts as failed. Run one relay per outbox
 table: a second relay on the same table delivers every row twice.
+
+## SQLite
+
+For a small service on one machine, or for tests without Docker. Depend on
+`monobase[sqlite]`, which adds `aiosqlite`, and name a file in the DSN:
+
+```python
+engine = make_engine(
+    "sqlite+aiosqlite:////var/lib/orders/orders.db",  # four slashes: absolute path
+    execution_options={"schema_translate_map": {"orders": None}},
+)
+async with engine.begin() as conn:
+    await conn.run_sync(metadata.create_all)
+```
+
+SQLite has no schemas, so `schema_translate_map` drops the one your tables
+declare.
+
+`make_engine` turns on WAL and foreign keys, and opens every transaction with
+`BEGIN IMMEDIATE`. Transactions run one at a time, reads included, so a read
+followed by a write loses no update. Keep them short: one that waits more than
+5 seconds raises `OperationalError: database is locked`. Append `?timeout=30` to
+the DSN to wait longer. `asyncio.timeout()` doesn't cut that wait short. WAL
+doesn't work on a network filesystem.
+
+What differs from Postgres:
+
+- `run_migrations_online` raises `ValueError`. `create_all` creates missing tables
+  but never changes an existing one, so changing a table is up to the service.
+- `DateTime(timezone=True)` columns read back without a timezone, the outbox's
+  `created_at` included. The offset is dropped, not converted, so write UTC, as
+  the outbox does.
+- `with_for_update()` does nothing, and isn't needed: transactions already run
+  one at a time.
+- `retry_serialization` never retries, because SQLite doesn't raise the errors it
+  looks for.
+- The outbox relay can't mark a row published while other transactions hold the
+  lock for longer than the timeout, and then delivers it again.
+- An in-memory database raises `ValueError`: units of work would share one
+  connection or each see an empty database. Use a temporary file in tests.
 
 See [`PACKAGING.md`](PACKAGING.md), [`RELEASING.md`](RELEASING.md) and
 [`CHANGELOG.md`](CHANGELOG.md). MIT licensed.
