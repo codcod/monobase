@@ -6,6 +6,19 @@ All notable changes to this project are documented here. Format follows
 
 ## [Unreleased]
 
+### Added
+
+- `monobase.db`: `make_engine` supports a SQLite file, with the new
+  `monobase[sqlite]` extra: WAL, foreign keys on, and transactions that run one at
+  a time, so a read followed by a write loses no update. It passes keyword options
+  to `create_async_engine`.
+
+### Changed
+
+- `monobase.db`: `make_engine` raises `ValueError` for an in-memory SQLite database.
+- `monobase.migrations`: `run_migrations_online` raises `ValueError` on SQLite,
+  instead of a syntax error on `CREATE SCHEMA`.
+
 ## [0.2.0] - 2026-12-26
 
 ### Breaking
