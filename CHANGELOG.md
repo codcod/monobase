@@ -6,6 +6,16 @@ All notable changes to this project are documented here. Format follows
 
 ## [Unreleased]
 
+### Added
+
+- `monobase.migrations`: `run_migrations_online` runs on SQLite, for metadata
+  without a schema. It keeps the child rows of a table that Alembic rebuilds, and
+  rolls back an upgrade that leaves a row without its parent.
+
+### Changed
+
+- `monobase.outbox`: `outbox_table` accepts `None` as the schema, for SQLite.
+
 ## [0.3.0] - 2026-12-31
 
 ### Added
