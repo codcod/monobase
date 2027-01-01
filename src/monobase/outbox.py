@@ -21,9 +21,9 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 logger = logging.getLogger(__name__)
 
 
-def outbox_table(metadata: MetaData, schema: str) -> Table:
+def outbox_table(metadata: MetaData, schema: str | None) -> Table:
     """
-    The `outbox` table in `schema`, column-for-column the shape
+    The `outbox` table in `schema` (`None` on SQLite), column-for-column the shape
     stock-exchange's services already migrated, so switching a consumer
     over needs no Alembic revision.
     """

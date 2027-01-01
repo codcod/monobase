@@ -1,11 +1,15 @@
-"""The engine, unit of work and outbox on a throwaway SQLite file (no Docker)."""
+"""Everything monobase runs on SQLite, on a throwaway file (no Docker)."""
 
 import asyncio
 import collections.abc as cabc
+import contextlib
 import pathlib
+import sqlite3
 
 import pytest
 import sqlalchemy as sa
+from alembic import command
+from alembic.config import Config
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.ext.asyncio import AsyncEngine
 from sqlalchemy.pool import AsyncAdaptedQueuePool
@@ -132,7 +136,148 @@ def test_a_named_in_memory_database_is_refused_on_any_pool():
         make_engine(dsn, poolclass=AsyncAdaptedQueuePool)
 
 
-def test_migrations_are_refused(tmp_path):
-    with pytest.raises(ValueError, match="Postgres only"):
+ENV = """
+from alembic import context
+from monobase.migrations import run_migrations_online
+
+run_migrations_online(**context.config.attributes)
+"""
+
+CREATE = """
+import sqlalchemy as sa
+from alembic import op
+
+revision, down_revision = "1", None
+
+
+def upgrade():
+    op.create_table(
+        "p",
+        sa.Column("id", sa.Integer, primary_key=True),
+        sa.Column("name", sa.String),
+    )
+    op.create_table(
+        "c",
+        sa.Column("id", sa.Integer, primary_key=True),
+        sa.Column("p_id", sa.Integer, sa.ForeignKey("p.id", ondelete="CASCADE")),
+    )
+    op.execute("INSERT INTO p VALUES (1, 'x')")
+    op.execute("INSERT INTO c VALUES (1, 1)")
+"""
+
+REBUILD = """
+import sqlalchemy as sa
+from alembic import op
+
+revision, down_revision = "2", "1"
+
+
+def upgrade(nullable=False):
+    with op.batch_alter_table("p") as batch:
+        batch.alter_column("name", existing_type=sa.String, nullable=nullable)
+
+
+def downgrade():
+    upgrade(nullable=True)
+"""
+
+ORPHAN = """
+from alembic import op
+
+revision, down_revision = "3", "2"
+
+
+def upgrade():
+    op.execute("DELETE FROM p")
+"""
+
+
+TEMPLATE = """
+import sqlalchemy as sa
+from alembic import op
+
+revision, down_revision = ${repr(up_revision)}, ${repr(down_revision)}
+
+
+def upgrade():
+    ${upgrades}
+"""
+
+
+@pytest.fixture
+def service(tmp_path: pathlib.Path) -> Config:
+    """A service at revision 1, a parent and its child row, with a rebuild to run."""
+    migrated = sa.MetaData()
+    sa.Table(
+        "p",
+        migrated,
+        sa.Column("id", sa.Integer, primary_key=True),
+        sa.Column("name", sa.String, nullable=False),
+    )
+    sa.Table(
+        "c",
+        migrated,
+        sa.Column("id", sa.Integer, primary_key=True),
+        sa.Column("p_id", sa.ForeignKey("p.id", ondelete="CASCADE")),
+    )
+    (tmp_path / "versions").mkdir()
+    (tmp_path / "env.py").write_text(ENV)
+    (tmp_path / "versions" / "create.py").write_text(CREATE)
+    config = Config()
+    config.set_main_option("script_location", str(tmp_path))
+    config.attributes["target_metadata"] = migrated
+    config.attributes["dsn"] = f"sqlite+aiosqlite:///{tmp_path}/it.db"
+    command.upgrade(config, "head")
+    (tmp_path / "versions" / "rebuild.py").write_text(REBUILD)
+    return config
+
+
+def rows(path: pathlib.Path, table: str) -> list[tuple]:
+    with contextlib.closing(sqlite3.connect(path / "it.db")) as conn:
+        return conn.execute(f"SELECT * FROM {table}").fetchall()
+
+
+def test_rebuilding_a_table_keeps_its_child_rows(service, tmp_path):
+    command.upgrade(service, "head")
+    command.upgrade(service, "head")  # again, as on every redeploy
+    assert rows(tmp_path, "c") == [(1, 1)]
+    command.check(service)  # raises if it finds a change
+
+    command.downgrade(service, "1")
+    assert rows(tmp_path, "c") == [(1, 1)]
+    assert rows(tmp_path, "alembic_version") == [("1",)]
+
+
+def test_an_orphaned_row_rolls_back_every_revision(service, tmp_path):
+    (tmp_path / "versions" / "orphan.py").write_text(ORPHAN)
+    with pytest.raises(RuntimeError, match="missing parent"):
+        command.upgrade(service, "head")
+    assert rows(tmp_path, "p") == [(1, "x")]
+    assert rows(tmp_path, "alembic_version") == [("1",)]
+
+
+def test_a_row_orphaned_earlier_is_refused(service, tmp_path):
+    with contextlib.closing(sqlite3.connect(tmp_path / "it.db")) as conn:
+        conn.execute("DELETE FROM p")  # foreign keys are off by default
+        conn.commit()
+    with pytest.raises(RuntimeError, match="missing parent"):
+        command.current(service)
+
+
+def test_autogenerate_writes_batch_operations(service, tmp_path):
+    (tmp_path / "versions" / "rebuild.py").unlink()
+    (tmp_path / "script.py.mako").write_text(TEMPLATE)
+    command.revision(service, autogenerate=True, rev_id="auto")
+    assert "batch_alter_table('p'" in (tmp_path / "versions" / "auto_.py").read_text()
+    command.upgrade(service, "head")
+    command.check(service)
+
+
+@pytest.mark.parametrize("default, own", [("it", None), (None, "it"), ("", None)])
+def test_migrations_refuse_a_schema(tmp_path, default, own):
+    metadata = sa.MetaData(schema=default)
+    if own:
+        sa.Table("t", metadata, sa.Column("id", sa.Integer), schema=own)
+    with pytest.raises(ValueError, match="no schemas"):
         run_migrations_online(metadata, f"sqlite+aiosqlite:///{tmp_path}/it.db")
     assert not list(tmp_path.iterdir())

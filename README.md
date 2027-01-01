@@ -5,8 +5,8 @@ Shared infrastructure library featuring the Repository and Unit of Work bases
 an async engine factory, an Alembic online-migration runner, and a TOML config
 reader with logging setup.
 
-Depends on SQLAlchemy, asyncpg and Alembic only. Python 3.13+. Runs on Postgres;
-everything but the migration runner also runs on [SQLite](#sqlite).
+Depends on SQLAlchemy, asyncpg and Alembic only. Python 3.13+. Runs on Postgres
+and on [SQLite](#sqlite).
 
 ## What's in it
 
@@ -15,7 +15,7 @@ everything but the migration runner also runs on [SQLite](#sqlite).
 | `monobase.repository` | `AbstractRepository[T, K = str]` (`add`, `get`), where `K` is the type of the key |
 | `monobase.uow` | `AbstractUnitOfWork`, `SqlAlchemyUnitOfWork`: leaving `async with uow:` without `commit()` rolls back; `retry_serialization(fn, attempts=3)` reruns a use case after a serialization failure or a deadlock |
 | `monobase.db` | `make_engine(dsn, **options) -> AsyncEngine` (`pool_pre_ping=True`); `options` go to `create_async_engine` |
-| `monobase.migrations` | `run_migrations_online(target_metadata, dsn)`: creates the schema if missing and keeps `alembic_version` in it (Postgres only) |
+| `monobase.migrations` | `run_migrations_online(target_metadata, dsn)`: creates the schema if missing and keeps `alembic_version` in it; on SQLite, upgrades without losing the child rows of a rebuilt table |
 | `monobase.outbox` | `outbox_table(metadata, schema)`, `OutboxRepository`, `run_relay(engine, table, deliver)`: transactional outbox, at-least-once delivery |
 | `monobase.config` | `load_config(path, table, cls, env_prefix=None)`, which reads a TOML table into a dataclass or raises `ConfigError`; `read_config(path) -> dict[str, Any]`, `setup_logging(level)` (ISO 8601 UTC timestamps, `WARNING` fallback) |
 
@@ -249,10 +249,51 @@ followed by a write loses no update. Keep them short: one that waits more than
 the DSN to wait longer. `asyncio.timeout()` doesn't cut that wait short. WAL
 doesn't work on a network filesystem.
 
+`create_all` creates missing tables but never changes an existing one. To change
+tables, use Alembic with the same `migrations/env.py` as on Postgres, and
+metadata without a schema (`outbox_table(metadata, None)` for the outbox). A schema
+raises `ValueError`, because autogenerate would propose creating every table again.
+Postgres revisions that name a schema need separate ones for SQLite. If `create_all`
+made the file, first run `alembic stamp` with the revision that matches its tables.
+
+SQLite changes most columns by rebuilding the table, so autogenerate writes
+`op.batch_alter_table`. `run_migrations_online` turns foreign keys off meanwhile,
+because dropping the old table would delete the child rows of an
+`ON DELETE CASCADE`. When you write a revision:
+
+- Give every CHECK constraint a name. A rebuild drops an unnamed one, and
+  `alembic check` doesn't notice.
+- Restore the table's triggers, expression indexes and column collations. A rebuild
+  drops them too. It also drops `AUTOINCREMENT`, unless you pass
+  `table_kwargs={"sqlite_autoincrement": True}` to `op.batch_alter_table`. Even
+  then, the counter restarts at the highest id left in the table.
+- Restore the `ON DELETE` of a foreign key written on the column itself
+  (`p_id INTEGER REFERENCES p(id) ON DELETE CASCADE`). A rebuild drops it. Tables
+  that SQLAlchemy creates keep theirs.
+- Don't change a column's type to a date or time in place, which is what
+  autogenerate writes. The rebuild copies the values with a `CAST`, which turns
+  `'2027-01-01 10:00:00'` into `2027`, and neither the upgrade nor `alembic check`
+  notices. Add a new column, fill it with an `UPDATE`, drop the old column and
+  rename the new one. Write the values exactly as SQLAlchemy stores them
+  (`2027-01-01 10:00:00.000000`, `2027-01-01` or `10:00:00.000000`), because SQLite
+  compares them as text: `day || ' 00:00:00.000000'` turns a date into a datetime,
+  and `date(at)` does the reverse. If the column is in the primary key, move
+  the key to the new column before you drop the old one, in an
+  `op.batch_alter_table` of its own (`batch.create_primary_key`).
+- Check the values before changing text to a number or a boolean. The `CAST` keeps
+  only a leading number: `'12abc'` becomes `12`, and `'abc'` or `'true'` becomes `0`.
+- Drop any view on the table first, and any trigger on another table that uses it,
+  and recreate them afterwards. Otherwise the upgrade fails.
+- Delete child rows yourself: cascades don't run.
+
+All pending revisions run in one transaction. If a row is then left without its
+parent, `run_migrations_online` raises `RuntimeError` and rolls them all back,
+except what a revision committed itself, for example with `autocommit_block()`. It
+raises as well, for any Alembic command that connects, if the database already had
+such a row. Delete it or repair it first.
+
 What differs from Postgres:
 
-- `run_migrations_online` raises `ValueError`. `create_all` creates missing tables
-  but never changes an existing one, so changing a table is up to the service.
 - `DateTime(timezone=True)` columns read back without a timezone, the outbox's
   `created_at` included. The offset is dropped, not converted, so write UTC, as
   the outbox does.
